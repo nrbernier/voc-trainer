@@ -1,0 +1,34 @@
+{
+  "id": "sample-la-fontaine-corbeau",
+  "title": "Sample: Le Corbeau et le Renard (opening)",
+  "description": "The opening of La Fontaine's fable (1668), with the full text for Read mode.",
+  "from": { "name": "French", "lang": "fr-FR" },
+  "to": { "name": "English", "lang": "en" },
+  "text": [
+    {
+      "ref": "Lines 1–4",
+      "text": "Maître Corbeau, sur un arbre perché,\nTenait en son bec un fromage.\nMaître Renard, par l'odeur alléché,\nLui tint à peu près ce langage :",
+      "translation": "Master Crow, perched in a tree, was holding a cheese in his beak. Master Fox, lured by the smell, spoke to him more or less like this:"
+    },
+    {
+      "ref": "Lines 5–6",
+      "text": "« Hé ! bonjour, Monsieur du Corbeau.\nQue vous êtes joli ! que vous me semblez beau ! »",
+      "translation": "“Hey! Good day, Mister Crow. How pretty you are! How handsome you seem to me!”"
+    }
+  ],
+  "items": [
+    { "term": "maître", "pos": "noun", "meaning": "master", "note": "In fables, a mock-polite title for an animal." },
+    { "term": "le corbeau", "pos": "noun", "meaning": "crow, raven" },
+    { "term": "perché", "pos": "adjective", "meaning": "perched" },
+    { "term": "tenir", "form": "tenait", "alts": ["tint"], "pos": "verb", "meaning": "to hold; (tenir un langage) to speak, say",
+      "context": "[Tenait] en son bec un fromage.", "contextTranslation": "Was holding a cheese in his beak." },
+    { "term": "le bec", "pos": "noun", "meaning": "beak" },
+    { "term": "le fromage", "pos": "noun", "meaning": "cheese" },
+    { "term": "le renard", "pos": "noun", "meaning": "fox" },
+    { "term": "l'odeur", "pos": "noun", "meaning": "smell, scent" },
+    { "term": "alléché", "pos": "adjective", "meaning": "lured, tempted" },
+    { "term": "à peu près", "pos": "phrase", "meaning": "more or less, roughly" },
+    { "term": "le langage", "pos": "noun", "meaning": "language, way of speaking" },
+    { "term": "sembler", "form": "semblez", "pos": "verb", "meaning": "to seem" }
+  ]
+}

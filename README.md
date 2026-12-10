@@ -9,6 +9,7 @@ Word lists are **not** part of this repository. You load them from a file on you
 | Mode | What it does |
 |---|---|
 | **Train** | Adaptive practice. Each word starts as multiple choice and moves to typing once you know it. Missed words come back within a few questions and stay more frequent in later sessions (Leitner boxes plus a time-since-last-seen factor). |
+| **Read** | The original text, with every word from the list underlined. Tap a word for its meaning, or show the meanings under all the words at once. Each passage can be practiced on its own. |
 | **Discover** | Get to know a list before testing: flip through cards, or see the whole list at once. |
 | **Choose** | Multiple choice in either direction. Distractors come from the same list, with the same part of speech when possible. |
 | **Write** | Type the full answer. Diacritics, case, punctuation and leading articles are ignored, small typos count as "almost", and you can mark an answer as right yourself (synonyms). |
@@ -29,6 +30,19 @@ An entry can carry its meaning in several **senses**: an older and a current mea
 
 `samples/french-regional.json` shows this with words that mean different things in France and in Switzerland.
 
+## Read: the original text
+
+**Read** shows the text a list was made from. Words from the list are underlined (faintly once you know them). Tapping one opens its meaning at the bottom of the screen, with arrows to step to the next word; *Meanings under words* shows a short gloss under every list word instead.
+
+The text comes from one of two places:
+
+- **The list's `text` field**, if it has one (see below).
+- **Otherwise, the example sentences** (`context`) of the items: each distinct sentence becomes a passage, in list order, with its `ref` and `contextTranslation`. A list made from a text already works this way without changes.
+
+Words are found in the text in three ways: the `[bracketed]` word of an item's example sentence links at exactly that spot; otherwise a word links if it matches an item's `term`, `form`, `alts` or bracketed word (ignoring case, accents, vowel points and leading articles). For Hebrew (`he`, `hbo`), one-letter prefixes (ו ה ב כ ל מ ש) are also tried. Add inflected forms to `form` or `alts` to have them found.
+
+`samples/la-fontaine-corbeau.json` has a full `text`; `samples/french-regional.json` shows the version rebuilt from example sentences.
+
 ## List format
 
 JSON is recommended:
@@ -39,6 +53,9 @@ JSON is recommended:
   "title": "My list",
   "from": { "name": "French", "lang": "fr-FR", "font": "Optional Google Font name" },
   "to":   { "name": "English", "lang": "en" },
+  "text": [
+    { "ref": "Verse 1", "text": "The full text of this passage…", "translation": "Optional translation" }
+  ],
   "senses": [
     { "id": "a", "label": "France" },
     { "id": "b", "label": "Switzerland" }
@@ -71,6 +88,7 @@ Only `term` and `meaning` are required.
 - **`group`**: a section name. Lists with sections show filter chips.
 - **`from.lang`**: a BCP-47 language code. It is used for text-to-speech, and right-to-left scripts are handled automatically.
 - **`from.font`**: an optional Google Fonts family for the terms.
+- **`text`**: the original text, for **Read** mode. Either one string (passages separated by a blank line; line breaks are kept) or a list of passages, each with `text` and optional `ref`, `translation` and `group`.
 
 CSV/TSV also works, with a header row: `term, translit, pos, meaning:France, meaning:Switzerland, note, context, group` (or just `term, meaning`).
 

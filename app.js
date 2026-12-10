@@ -31,7 +31,7 @@ let settings = Object.assign({}, DEFAULT_SETTINGS, store.get('settings', {}));
 settings.gh = Object.assign({}, DEFAULT_SETTINGS.gh, settings.gh || {});
 let lists = store.get('lists', {});
 let progress = store.get('progress', {});
-let ui = Object.assign({ selected: [], dir: 'ab', sense: '', groups: {}, diffOnly: false }, store.get('ui', {}));
+let ui = Object.assign({ selected: [], dir: 'ab', sense: '', groups: {}, diffOnly: false, readGloss: false }, store.get('ui', {}));
 
 const saveSettings = () => store.set('settings', settings);
 const saveLists = () => { if (!store.set('lists', lists)) toast('Could not save lists on this device (storage full or blocked).'); };
@@ -125,6 +125,7 @@ const ICON = {
   layers: I('<path d="m12 2 10 5-10 5L2 7z"/><path d="m2 17 10 5 10-5M2 12l10 5 10-5"/>'),
   flame: I('<path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.4-.5-2-1-3-1.1-2.1-.2-4 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.2.4-2.3 1-3.3.3 1.6 1.4 2.8 2.5 2.8z"/>'),
   shuffle: I('<path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/>'),
+  book: I('<path d="M2 4h6a4 4 0 0 1 4 4v13a3 3 0 0 0-3-3H2z"/><path d="M22 4h-6a4 4 0 0 0-4 4v13a3 3 0 0 1 3-3h7z"/>'),
   refresh: I('<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>'),
 };
 
@@ -181,6 +182,16 @@ function listFromTable(rows, filename) {
   return { title: filename.replace(/\.[^.]+$/, ''), senses, items };
 }
 
+/** The optional full text of a list: a string (passages separated by blank lines) or an array of passages. */
+function parseText(t) {
+  if (t == null || t === '') return [];
+  const arr = Array.isArray(t) ? t : String(t).split(/\n[ \t]*\n/);
+  return arr.map((p) => (typeof p === 'string'
+    ? { ref: '', text: p.trim(), translation: '', group: '' }
+    : { ref: String(p.ref || ''), text: String(p.text || '').trim(), translation: String(p.translation || '').trim(), group: p.group != null ? String(p.group) : '' }))
+    .filter((p) => p.text);
+}
+
 /** Parse a list file (JSON, CSV or TSV) into the normalized list shape. */
 function parseList(text, filename) {
   let raw;
@@ -209,6 +220,7 @@ function parseList(text, filename) {
     to: side(raw.to, 'Meaning'),
     senses,
     source: raw.source ? String(raw.source) : '',
+    text: parseText(raw.text),
     items: [],
   };
   const seen = new Map();
@@ -374,7 +386,7 @@ function speak(text, lang) {
 }
 
 /** Full info block for a word: senses, note, context. */
-function detailHTML(e, askedSense) {
+function detailHTML(e, askedSense, opts = {}) {
   const { list, item } = e;
   const ds = distinctSenses(e);
   let senses;
@@ -390,7 +402,7 @@ function detailHTML(e, askedSense) {
   }
   const form = item.form && squash(item.form) !== squash(item.term)
     ? `<div class="d-form">in the text: ${termHTML(list, item.form)}</div>` : '';
-  const ctx = item.context ? `<div class="d-context">${contextHTML(list, item.context)}
+  const ctx = item.context && opts.context !== false ? `<div class="d-context">${contextHTML(list, item.context)}
       ${item.contextTranslation ? `<div class="ctx-tr" lang="${esc(list.to.lang)}">${esc(item.contextTranslation)}</div>` : ''}
       ${item.ref ? `<div class="ctx-ref">${esc(item.ref)}</div>` : ''}</div>` : '';
   return `<div class="detail">
@@ -399,6 +411,137 @@ function detailHTML(e, askedSense) {
     ${item.note ? `<div class="d-note">${esc(item.note)}</div>` : ''}
     ${ctx}
   </div>`;
+}
+
+/* ================= reading ================= */
+const WORD_RE = /[\p{L}\p{M}\p{N}]+(?:['’][\p{L}\p{M}\p{N}]+)*/gu;
+const JOIN_RE = /^[\s־‐-]*$/u; // what may stand between the words of a multi-word term (space, maqaf, hyphen)
+const HE_PREFIX = /^[ובכלמהש]/;
+const ARTICLE = /^(a|an|the|le|la|les|un|une|des|der|die|das|den|dem|ein|eine|el|los|las)$/i;
+const RTL_LANG = /^(he|hbo|iw|ar|fa|ur|yi|syr)\b/i;
+const readable = (l) => (l.text && l.text.length > 0) || l.items.some((it) => contextTarget(it.context));
+const shortGloss = (e) => String(primaryMeaning(e)).replace(/\([^)]*\)/g, '').split(/[;,]/)[0].trim();
+const readCache = new WeakMap();
+
+/** Every written form of every word in the list, normalized, for spotting the words in a text. */
+function readIndex(list) {
+  const map = new Map(); let maxN = 1;
+  for (const it of list.items) {
+    for (const f of [it.term, it.form, ...it.alts, contextTarget(it.context)]) {
+      const k = norm(f);
+      if (!k) continue;
+      maxN = Math.max(maxN, (String(f).match(WORD_RE) || []).length);
+      const a = map.get(k) || [];
+      if (!a.includes(it)) a.push(it);
+      map.set(k, a);
+    }
+  }
+  return { map, maxN: Math.min(maxN, 4) };
+}
+
+function lookupWord(ix, key, hebrew) {
+  if (ix.map.has(key)) return ix.map.get(key);
+  // Hebrew: try without one-letter prefixes (ו ה ב כ ל מ ש), e.g. וּבְחַיִל → חַיִל
+  if (hebrew && !key.includes(' ')) {
+    let k = key;
+    for (let i = 0; i < 3 && HE_PREFIX.test(k) && k.length > 2; i++) {
+      k = k.slice(1);
+      if (ix.map.has(k)) return ix.map.get(k);
+    }
+  }
+  return null;
+}
+
+/** Cut a passage into words (linked to list items where possible) and the text between them. */
+function segmentPassage(p, ix, hebrew) {
+  const links = [];
+  for (const s of p.spans.slice().sort((a, b) => a.start - b.start || b.end - a.end)) {
+    const prev = links[links.length - 1];
+    if (prev && prev.start === s.start && prev.end === s.end) { for (const it of s.items) if (!prev.items.includes(it)) prev.items.push(it); continue; }
+    if (prev && s.start < prev.end) continue;
+    links.push({ start: s.start, end: s.end, items: s.items.slice() });
+  }
+  const toks = [...p.text.matchAll(WORD_RE)].map((m) => ({ start: m.index, end: m.index + m[0].length }));
+  const hits = (arr, t) => arr.some((l) => t.start < l.end && t.end > l.start);
+  const found = [];
+  for (let i = 0; i < toks.length; i++) {
+    if (hits(links, toks[i])) continue;
+    for (let n = Math.min(ix.maxN, toks.length - i); n >= 1; n--) {
+      let ok = true;
+      for (let j = i; j < i + n - 1 && ok; j++) {
+        if (!JOIN_RE.test(p.text.slice(toks[j].end, toks[j + 1].start)) || hits(links, toks[j + 1])) ok = false;
+      }
+      if (!ok) continue;
+      const end = toks[i + n - 1].end;
+      const key = norm(p.text.slice(toks[i].start, end));
+      const items = lookupWord(ix, key, hebrew && n === 1);
+      if (items) {
+        // leave out a leading article that the match does not need ("un fromage" → "fromage")
+        let s0 = i;
+        while (s0 < i + n - 1 && ARTICLE.test(p.text.slice(toks[s0].start, toks[s0].end)) && norm(p.text.slice(toks[s0 + 1].start, end)) === key) s0++;
+        found.push({ start: toks[s0].start, end, items: items.slice() });
+        i += n - 1;
+        break;
+      }
+    }
+  }
+  const words = [...links, ...found, ...toks.filter((t) => !hits(links, t) && !hits(found, t))].sort((a, b) => a.start - b.start);
+  const segs = []; let pos = 0;
+  for (const w of words) {
+    if (w.start > pos) segs.push({ gap: p.text.slice(pos, w.start) });
+    segs.push({ s: p.text.slice(w.start, w.end), items: w.items });
+    pos = w.end;
+  }
+  if (pos < p.text.length) segs.push({ gap: p.text.slice(pos) });
+  return segs;
+}
+
+/**
+ * The passages of a list, ready to display. With a "text" field, that text is used.
+ * Without one, the text is rebuilt from the items' example sentences (one passage per sentence).
+ * Either way, a word marked in an example sentence is linked at exactly that spot.
+ */
+function readPassages(list) {
+  if (readCache.has(list)) return readCache.get(list);
+  const ix = readIndex(list);
+  const hebrew = /^(he|hbo|iw)\b/i.test(list.from.lang);
+  const ctx = [];
+  list.items.forEach((it, order) => {
+    const m = /\[([^\]]*)\]/.exec(it.context || '');
+    if (!m || !m[1]) return;
+    ctx.push({ it, order, plain: it.context.replace(/\[([^\]]*)\]/g, '$1'), start: m.index, end: m.index + m[1].length });
+  });
+  let ps;
+  if (list.text && list.text.length) {
+    ps = list.text.map((p) => ({ ...p, spans: [] }));
+    for (const c of ctx) {
+      const p = ps.find((x) => x.text.includes(c.plain));
+      if (p) { const at = p.text.indexOf(c.plain); p.spans.push({ start: at + c.start, end: at + c.end, items: [c.it] }); }
+    }
+  } else {
+    ps = [];
+    const host = new Map();
+    // longest sentences first, so a shorter one that is part of a longer one joins it
+    for (const pl of [...new Set(ctx.map((c) => c.plain))].sort((a, b) => b.length - a.length)) {
+      let p = ps.find((x) => x.text.includes(pl));
+      if (!p) { p = { ref: '', text: pl, translation: '', group: '', spans: [], order: Infinity }; ps.push(p); }
+      host.set(pl, { p, off: p.text.indexOf(pl) });
+    }
+    for (const c of ctx) {
+      const { p, off } = host.get(c.plain);
+      p.spans.push({ start: off + c.start, end: off + c.end, items: [c.it] });
+      if (c.order < p.order) p.order = c.order;
+      if (!p.ref && c.it.ref) p.ref = c.it.ref;
+      if (!p.translation && c.it.contextTranslation && c.plain === p.text) p.translation = c.it.contextTranslation;
+    }
+    ps.sort((a, b) => a.order - b.order);
+  }
+  for (const p of ps) {
+    p.segs = segmentPassage(p, ix, hebrew);
+    p.items = [...new Set(p.segs.flatMap((s) => s.items || []))];
+  }
+  readCache.set(list, ps);
+  return ps;
 }
 
 /* ================= questions ================= */
@@ -504,6 +647,7 @@ let autoTimer = null;
 const AUTO_MS = 1600;
 
 const MODES = {
+  read: { title: 'Read', desc: 'The original text. Tap a word for its meaning.', icon: 'book' },
   discover: { title: 'Discover', desc: 'Get to know the words: cards or the whole list.', icon: 'cards' },
   choice: { title: 'Choose', desc: 'Multiple choice. The easy way in.', icon: 'choose' },
   write: { title: 'Write', desc: 'Type the full answer.', icon: 'pen' },
@@ -519,6 +663,7 @@ function entriesForMode(mode, entries) {
   return entries;
 }
 function modeAvailable(mode, entries) {
+  if (mode === 'read') return selectedLists().some(readable);
   const ok = entriesForMode(mode, entries);
   if (mode === 'senses') return ok.length > 0;
   if (mode === 'context') return ok.length > 1;
@@ -632,11 +777,12 @@ function overrideCorrect() {
 }
 
 /* ================= rendering ================= */
-function render() {
+function render(opts = {}) {
   const app = $('#app');
-  const fn = { home: renderHome, session: renderSession, summary: renderSummary, discover: renderDiscover, hard: renderHard, settings: renderSettings, remote: renderRemote }[screen.name];
+  const fn = { home: renderHome, session: renderSession, summary: renderSummary, discover: renderDiscover, read: renderRead, hard: renderHard, settings: renderSettings, remote: renderRemote }[screen.name];
+  document.body.classList.remove('sheet-open');
   app.innerHTML = fn();
-  window.scrollTo(0, 0);
+  if (!opts.keepScroll) window.scrollTo(0, 0);
   afterRender();
 }
 
@@ -704,6 +850,7 @@ function renderHome() {
   };
   const showContext = sel.some((l) => l.items.some((it) => contextTarget(it.context)));
   const showSenses = senses.length > 1;
+  const showRead = sel.some(readable);
 
   return `
   <header class="bar"><h1>Vocab</h1>
@@ -727,7 +874,7 @@ function renderHome() {
     ${senseHTML}
     <div class="modes">
       ${modeBtn('train', true)}
-      ${modeBtn('discover')}${modeBtn('choice')}${modeBtn('write')}
+      ${showRead ? modeBtn('read') : ''}${modeBtn('discover')}${modeBtn('choice')}${modeBtn('write')}
       ${showContext ? modeBtn('context') : ''}${showSenses ? modeBtn('senses') : ''}
       ${modeBtn('hard')}
     </div>
@@ -880,6 +1027,84 @@ function renderDiscover() {
     </div></div>`;
 }
 
+function renderRead() {
+  const r = screen;
+  r.links = []; r.practice = []; r.sheetK = null;
+  const gloss = ui.readGloss;
+  const inPool = new Set(pool({ diffOnly: false }).map((e) => e.pkey));
+  const sel = selectedLists().filter(readable);
+  let body = '';
+  for (const list of sel) {
+    ensureFont(list);
+    const gs = ui.groups[list.id] || [];
+    const passages = readPassages(list).filter((p) => !gs.length
+      || (p.group ? gs.includes(p.group) : p.items.some((it) => inPool.has(list.id + '::' + it.key))));
+    if (sel.length > 1) body += `<h2 class="section-title read-list-title">${esc(list.title)}</h2>`;
+    for (const p of passages) {
+      const words = p.segs.map((sg) => {
+        if (sg.gap != null) return esc(dispTerm(sg.gap));
+        if (!sg.items) return gloss ? `<span class="w"><span class="wt">${esc(dispTerm(sg.s))}</span><span class="wg">&nbsp;</span></span>` : esc(dispTerm(sg.s));
+        const es = sg.items.map((it) => entryOf(list, it));
+        const k = r.links.push(es) - 1;
+        const g = gloss ? `<span class="wg" lang="${esc(list.to.lang)}" dir="auto">${esc(shortGloss(es[0]))}</span>` : '';
+        return `<span class="w linked${es.every(isMastered) ? ' known' : ''}" role="button" tabindex="0" data-action="read-word" data-k="${k}"><span class="wt">${esc(dispTerm(sg.s))}</span>${g}</span>`;
+      }).join('');
+      const entries = p.items.map((it) => entryOf(list, it));
+      const pi = r.practice.push({ entries, label: p.ref || list.title }) - 1;
+      body += `<article class="card passage-card">
+        ${p.ref ? `<div class="p-ref">${esc(p.ref)}</div>` : ''}
+        <div class="passage${gloss ? ' il' : ''}" lang="${esc(list.from.lang)}" dir="auto"${fontStyle(list)}>${words}</div>
+        ${p.translation ? `<details class="p-tr"><summary>Translation</summary><div lang="${esc(list.to.lang)}" dir="auto">${esc(p.translation)}</div></details>` : ''}
+        ${entries.length ? `<div class="p-foot"><span>${entries.length} word${entries.length > 1 ? 's' : ''} from the list</span><button class="linkish" data-action="read-practice" data-i="${pi}">Practice them</button></div>` : ''}
+      </article>`;
+    }
+  }
+  return `<header class="bar"><button class="icon-btn" data-action="home" aria-label="Back">${ICON.back}</button><h2>Read</h2></header>
+    <div class="seg" style="margin-bottom:8px">
+      <button data-action="read-gloss" data-v="0" aria-pressed="${!gloss}">Tap for meaning</button>
+      <button data-action="read-gloss" data-v="1" aria-pressed="${gloss}">Meanings under words</button></div>
+    <p class="help">Underlined words are in your list; faint ones are words you already know.</p>
+    ${body || '<div class="card empty">No text for this selection.</div>'}
+    <div id="sheet" class="sheet" hidden></div>`;
+}
+
+function openSheet(k) {
+  const r = screen;
+  if (!r.links || k < 0 || k >= r.links.length) return;
+  r.sheetK = k;
+  const es = r.links[k];
+  const rtl = RTL_LANG.test(es[0].list.from.lang);
+  document.querySelectorAll('.w.active').forEach((el) => el.classList.remove('active'));
+  const el = document.querySelector(`.w[data-k="${k}"]`);
+  if (el) el.classList.add('active');
+  const sh = $('#sheet');
+  // previous/next word follow the reading direction
+  const prev = `<button class="icon-btn" data-action="read-step" data-d="-1" aria-label="Previous word" ${k === 0 ? 'disabled' : ''}>${rtl ? ICON.next : ICON.back}</button>`;
+  const next = `<button class="icon-btn" data-action="read-step" data-d="1" aria-label="Next word" ${k >= r.links.length - 1 ? 'disabled' : ''}>${rtl ? ICON.back : ICON.next}</button>`;
+  sh.innerHTML = `<div class="sheet-inner"><div class="sheet-bar">${rtl ? next + prev : prev + next}<span class="grow">${k + 1} / ${r.links.length}</span>
+    <button class="icon-btn" data-action="read-close" aria-label="Close">${ICON.close}</button></div>
+    ${es.map((e) => detailHTML(e, null, { context: false })).join('')}</div>`;
+  sh.hidden = false;
+  sh.scrollTop = 0;
+  document.body.classList.add('sheet-open');
+  for (const e of es) pstate(e).seen = true;
+  saveProgress();
+  if (el) {
+    const rect = el.getBoundingClientRect();
+    const free = window.innerHeight - sh.offsetHeight;
+    if (rect.top < 8 || rect.bottom > free - 8) window.scrollBy({ top: rect.top - free * 0.4, behavior: 'smooth' });
+  }
+  if (settings.autoSpeak) speak(es[0].item.term, es[0].list.from.lang);
+}
+
+function closeSheet() {
+  const sh = $('#sheet');
+  if (sh) sh.hidden = true;
+  document.querySelectorAll('.w.active').forEach((el) => el.classList.remove('active'));
+  document.body.classList.remove('sheet-open');
+  if (screen.name === 'read') screen.sheetK = null;
+}
+
 function renderHard() {
   const hard = pool({ diffOnly: false }).filter((e) => totals(e).wrong > 0).sort((a, b) => hardness(b) - hardness(a)).slice(0, 30);
   screen.entries = hard;
@@ -1015,6 +1240,7 @@ const actions = {
       return render();
     }
     if (m === 'hard') { screen = { name: 'hard' }; return render(); }
+    if (m === 'read') { screen = { name: 'read' }; return render(); }
     startSession(m);
   },
   pick(t) {
@@ -1050,6 +1276,11 @@ const actions = {
   'disc-prev'() { const d = screen; if (d.idx > 0) { d.idx--; d.revealed = false; render(); } },
   'disc-view'(t) { screen.view = t.dataset.view; render(); },
   'disc-shuffle'() { screen.entries = shuffle(screen.entries); screen.idx = 0; screen.revealed = false; render(); toast('Shuffled'); },
+  'read-word'(t) { openSheet(+t.dataset.k); },
+  'read-step'(t) { openSheet(screen.sheetK + +t.dataset.d); },
+  'read-close'() { closeSheet(); },
+  'read-gloss'(t) { ui.readGloss = t.dataset.v === '1'; saveUI(); render({ keepScroll: true }); },
+  'read-practice'(t) { const pr = screen.practice[+t.dataset.i]; startSession('train', { entries: pr.entries, label: pr.label }); },
   'remove-list'(t) {
     const id = t.dataset.id;
     if (!confirm(`Remove “${lists[id].title}” from this device? Your progress on it is kept.`)) return;
@@ -1158,6 +1389,16 @@ document.addEventListener('submit', (ev) => {
   }
 });
 document.addEventListener('keydown', (ev) => {
+  if (screen.name === 'read') {
+    const rtl = screen.sheetK != null && RTL_LANG.test(screen.links[screen.sheetK][0].list.from.lang);
+    if (ev.key === 'Escape') closeSheet();
+    else if ((ev.key === 'Enter' || ev.key === ' ') && ev.target.matches('[role=button][data-action]')) { ev.preventDefault(); ev.target.click(); }
+    else if (screen.sheetK != null && (ev.key === 'ArrowRight' || ev.key === 'ArrowLeft')) {
+      ev.preventDefault();
+      openSheet(screen.sheetK + ((ev.key === 'ArrowRight') !== rtl ? 1 : -1));
+    }
+    return;
+  }
   if (screen.name !== 'session' || !session) return;
   const q = session.q;
   const inInput = ev.target.matches('input, textarea, select');
