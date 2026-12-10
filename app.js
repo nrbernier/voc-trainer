@@ -458,7 +458,8 @@ function segmentPassage(p, ix, hebrew) {
   for (const s of p.spans.slice().sort((a, b) => a.start - b.start || b.end - a.end)) {
     const prev = links[links.length - 1];
     if (prev && prev.start === s.start && prev.end === s.end) { for (const it of s.items) if (!prev.items.includes(it)) prev.items.push(it); continue; }
-    if (prev && s.start < prev.end) continue;
+    // a word inside a linked phrase (חַיִל in אֵשֶׁת־חַיִל) is shown with the phrase
+    if (prev && s.start < prev.end) { if (s.end <= prev.end) for (const it of s.items) if (!prev.items.includes(it)) prev.items.push(it); continue; }
     links.push({ start: s.start, end: s.end, items: s.items.slice() });
   }
   const toks = [...p.text.matchAll(WORD_RE)].map((m) => ({ start: m.index, end: m.index + m[0].length }));
