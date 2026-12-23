@@ -231,6 +231,21 @@ a { color: var(--accent); }
 .senses dt.asked { color: var(--accent); }
 .senses dd { margin: 0; }
 .senses.single { grid-template-columns: 1fr; }
+.d-root {
+  display: grid; grid-template-columns: auto 1fr; gap: 7px 12px; margin: 12px 0 0; padding-top: 10px;
+  border-top: 1px solid var(--line); font-size: 14px; color: var(--ink-2);
+}
+.d-root dt { font-size: 12px; font-weight: 700; color: var(--ink-3); padding-top: 3px; white-space: nowrap; }
+.d-root dd { margin: 0; min-width: 0; }
+.d-root .term { font-size: 19px; color: var(--ink); }
+.r-m { color: var(--ink-2); }
+.r-parts { display: flex; flex-wrap: wrap; gap: 6px; }
+.r-part {
+  display: inline-flex; flex-direction: column; align-items: center; padding: 2px 9px 4px;
+  border: 1px solid var(--line); border-radius: 8px; max-width: 9em; text-align: center;
+}
+.r-g { font-size: 12px; line-height: 1.25; }
+.r-fam { display: flex; flex-wrap: wrap; gap: 2px 14px; }
 .d-note { font-size: 14px; color: var(--ink-2); margin-top: 8px; }
 .d-context { margin: 10px 0 0; padding: 10px 12px; border-left: 3px solid var(--line); }
 .d-context .context-text { font-size: 19px; text-align: start; line-height: 1.8; }
