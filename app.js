@@ -21,6 +21,7 @@ const store = {
 const DEFAULT_SETTINGS = {
   sessionLength: 20,
   showTranslit: true,
+  showRoots: true,
   hideMarks: false,
   acceptTranslit: true,
   autoSpeak: false,
@@ -164,6 +165,7 @@ function listFromTable(rows, filename) {
     if (low === 'meaning' || low === 'translation') { senses.push({ id: 'main', label: '' }); return { meaning: 'main' }; }
     const field = { word: 'term', term: 'term', translit: 'translit', transliteration: 'translit', form: 'form', pos: 'pos',
       note: 'note', notes: 'note', context: 'context', example: 'context', contexttranslation: 'contextTranslation',
+      root: 'root', rootmeaning: 'rootMeaning', origin: 'origin', etymology: 'origin',
       ref: 'ref', group: 'group', section: 'group' }[low.replace(/[\s_-]/g, '')];
     return field ? { field } : null;
   });
@@ -244,6 +246,10 @@ function parseList(text, filename) {
       pos: r.pos ? String(r.pos) : '',
       meaning: m,
       note: r.note ? String(r.note) : '',
+      root: r.root ? String(r.root) : '',
+      rootMeaning: r.rootMeaning ? String(r.rootMeaning) : '',
+      origin: r.origin ? String(r.origin) : '',
+      parts: Array.isArray(r.parts) ? r.parts.filter((x) => Array.isArray(x) && x[0]).map((x) => [String(x[0]), String(x[1] ?? '')]) : [],
       context: r.context ? String(r.context) : '',
       contextTranslation: r.contextTranslation ? String(r.contextTranslation) : '',
       ref: r.ref ? String(r.ref) : '',
@@ -385,7 +391,53 @@ function speak(text, lang) {
   } catch (_) { /* ignore */ }
 }
 
-/** Full info block for a word: senses, note, context. */
+/** Other words with the same root (same letters and same basic meaning), from all loaded lists. */
+function rootFamily(e) {
+  const { item, list } = e;
+  if (!item.root) return [];
+  const lang = (l) => l.from.lang.split('-')[0].toLowerCase();
+  const seen = new Set([norm(item.term)]);
+  const out = [];
+  for (const l of Object.values(lists)) {
+    if (lang(l) !== lang(list)) continue;
+    for (const it of l.items) {
+      const k = norm(it.term);
+      if (it.root !== item.root || it.rootMeaning !== item.rootMeaning || seen.has(k)) continue;
+      seen.add(k);
+      out.push(entryOf(l, it));
+    }
+  }
+  return out;
+}
+
+/** Root, how the word is built, and the pieces of the form in the text. */
+function rootHTML(e) {
+  const { list, item } = e;
+  if (!settings.showRoots || !(item.root || item.origin || (item.parts || []).length)) return '';
+  const rows = [];
+  if (item.root) {
+    // Hebrew roots are written letter by letter: ש-מ-ע
+    const r = /^[\u0590-\u05FF]+$/.test(item.root) ? item.root.match(/\p{L}\p{M}*/gu).join('-') : item.root;
+    rows.push(['Root', `${termHTML(list, r)}${item.rootMeaning ? ` <span class="r-m">${esc(item.rootMeaning)}</span>` : ''}`]);
+  }
+  if (item.origin) {
+    // isolate Hebrew inside the sentence so that punctuation stays in place
+    const o = esc(dispTerm(item.origin)).replace(/[\u0590-\u05FF]+(?: [\u0590-\u05FF]+)*/g, '<bdi>$&</bdi>');
+    rows.push(['Origin', o]);
+  }
+  if ((item.parts || []).length) {
+    rows.push(['Parts', `<div class="r-parts" dir="${RTL_LANG.test(list.from.lang) ? 'rtl' : 'ltr'}">${item.parts.map(([t, m]) =>
+      `<span class="r-part">${termHTML(list, t)}<span class="r-g" lang="${esc(list.to.lang)}" dir="auto">${esc(m)}</span></span>`).join('')}</div>`]);
+  }
+  const fam = rootFamily(e);
+  if (fam.length) {
+    rows.push(['Same root', `<div class="r-fam">${fam.slice(0, 6).map((f) =>
+      `<span>${termHTML(f.list, f.item.term)} <span class="r-m">${esc(shortGloss(f))}</span></span>`).join('')}${fam.length > 6 ? `<span class="r-m">+${fam.length - 6}</span>` : ''}</div>`]);
+  }
+  return `<dl class="d-root">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>`;
+}
+
+/** Full info block for a word: senses, root, note, context. */
 function detailHTML(e, askedSense, opts = {}) {
   const { list, item } = e;
   const ds = distinctSenses(e);
@@ -408,6 +460,7 @@ function detailHTML(e, askedSense, opts = {}) {
   return `<div class="detail">
     <div class="d-head">${termHTML(list, item.term)}${settings.showTranslit && item.translit ? `<span class="translit">${esc(item.translit)}</span>` : ''}${item.pos ? `<span class="pos">${esc(item.pos)}</span>` : ''}${speakBtn(list, item.term, '')}</div>
     ${form}${senses}
+    ${rootHTML(e)}
     ${item.note ? `<div class="d-note">${esc(item.note)}</div>` : ''}
     ${ctx}
   </div>`;
@@ -1128,6 +1181,7 @@ function renderSettings() {
     <div class="form-row"><label for="slen">Questions per session</label>
       <select id="slen" data-change="session-length">${[10, 20, 30, 50, 0].map((n) => `<option value="${n}" ${settings.sessionLength === n ? 'selected' : ''}>${n || 'All words'}</option>`).join('')}</select></div>
     ${tog('showTranslit', 'Show transliteration')}
+    ${tog('showRoots', 'Show roots and word parts')}
     ${tog('acceptTranslit', 'Accept transliteration as a typed answer')}
     ${tog('hideMarks', 'Hide diacritics on terms (vowel points, accents)')}
     ${tog('autoSpeak', 'Read terms aloud automatically')}

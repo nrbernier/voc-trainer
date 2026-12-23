@@ -17,18 +17,18 @@
     }
   ],
   "items": [
-    { "term": "maître", "pos": "noun", "meaning": "master", "note": "In fables, a mock-polite title for an animal." },
+    { "term": "maître", "pos": "noun", "meaning": "master", "root": "magister", "rootMeaning": "master, teacher (Latin)", "note": "In fables, a mock-polite title for an animal." },
     { "term": "le corbeau", "pos": "noun", "meaning": "crow, raven" },
     { "term": "perché", "pos": "adjective", "meaning": "perched" },
-    { "term": "tenir", "form": "tenait", "alts": ["tint"], "pos": "verb", "meaning": "to hold; (tenir un langage) to speak, say",
+    { "term": "tenir", "form": "tenait", "alts": ["tint"], "pos": "verb", "meaning": "to hold; (tenir un langage) to speak, say", "root": "tenere", "rootMeaning": "hold (Latin)", "parts": [["ten", "hold"], ["ait", "he was (imperfect)"]],
       "context": "[Tenait] en son bec un fromage.", "contextTranslation": "Was holding a cheese in his beak." },
     { "term": "le bec", "pos": "noun", "meaning": "beak" },
-    { "term": "le fromage", "pos": "noun", "meaning": "cheese" },
-    { "term": "le renard", "pos": "noun", "meaning": "fox" },
+    { "term": "le fromage", "pos": "noun", "meaning": "cheese", "root": "forma", "rootMeaning": "shape, mould (Latin)", "origin": "Late Latin (caseus) formaticus, cheese made in a mould" },
+    { "term": "le renard", "pos": "noun", "meaning": "fox", "origin": "From Renart, the fox's name in the medieval Roman de Renart; the older word was goupil" },
     { "term": "l'odeur", "pos": "noun", "meaning": "smell, scent" },
     { "term": "alléché", "pos": "adjective", "meaning": "lured, tempted" },
     { "term": "à peu près", "pos": "phrase", "meaning": "more or less, roughly" },
     { "term": "le langage", "pos": "noun", "meaning": "language, way of speaking" },
-    { "term": "sembler", "form": "semblez", "pos": "verb", "meaning": "to seem" }
+    { "term": "sembler", "form": "semblez", "pos": "verb", "meaning": "to seem", "root": "similis", "rootMeaning": "like (Latin)", "parts": [["sembl", "seem"], ["ez", "you"]] }
   ]
 }

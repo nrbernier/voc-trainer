@@ -84,13 +84,16 @@ Only `term` and `meaning` are required.
 - **Several accepted answers**: separate them with `;` or `,`. Text in parentheses is shown but not required, e.g. `"strength, valor; wealth (rare)"`.
 - **`translit`**: a romanization. It is shown under the term and also accepted as a typed answer (can be turned off).
 - **`form`**: the word as it appears in the example sentence, if different from the dictionary form. It is also accepted as a typed answer.
+- **`root`**, **`rootMeaning`**: the word's root and its basic meaning. Other loaded words in the same language with the same root *and* root meaning are listed under *Same root*. Hebrew roots are shown letter by letter.
+- **`origin`**: how the word is built or where it comes from, in one line.
+- **`parts`**: the pieces of `form` (or of `term` if there is no `form`), each with its meaning: `[["re", "again"], ["lire", "read"]]`.
 - **`context`**: an example sentence with the word in `[brackets]`. It is used by **In context** mode.
 - **`group`**: a section name. Lists with sections show filter chips.
 - **`from.lang`**: a BCP-47 language code. It is used for text-to-speech, and right-to-left scripts are handled automatically.
 - **`from.font`**: an optional Google Fonts family for the terms.
 - **`text`**: the original text, for **Read** mode. Either one string (passages separated by a blank line; line breaks are kept) or a list of passages, each with `text` and optional `ref`, `translation` and `group`.
 
-CSV/TSV also works, with a header row: `term, translit, pos, meaning:France, meaning:Switzerland, note, context, group` (or just `term, meaning`).
+CSV/TSV also works, with a header row: `term, translit, pos, meaning:France, meaning:Switzerland, note, root, rootMeaning, origin, context, group` (or just `term, meaning`).
 
 ## Loading lists
 
