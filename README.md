@@ -15,6 +15,7 @@ Word lists are **not** part of this repository. You load them from a file on you
 | **Write** | Type the full answer. Diacritics, case, punctuation and leading articles are ignored, small typos count as "almost", and you can mark an answer as right yourself (synonyms). |
 | **In context** | Uses each word's example sentence: fill the gap, or give the meaning of the highlighted word. |
 | **Senses** | For words with more than one sense: say which sense a meaning belongs to, or pick the right meaning for a given sense (the other sense is always among the options). |
+| **My words** | Words you picked yourself with the star, from any list, to train, write or flip through as cards. |
 | **Hard words** | Your most-missed words, ready to train or write again. |
 
 Every mode can run in either direction (term → meaning, meaning → term, or both). Lists can be split into sections, so you can study one part at a time.
@@ -42,6 +43,10 @@ The text comes from one of two places:
 Words are found in the text in three ways: the `[bracketed]` word of an item's example sentence links at exactly that spot; otherwise a word links if it matches an item's `term`, `form`, `alts` or bracketed word (ignoring case, accents, vowel points and leading articles). If the list gives `from.prefixes` (letters that are written attached to the next word), words are also tried without them. Add inflected forms to `form` or `alts` to have them found.
 
 `samples/la-fontaine-corbeau.json` has a full `text`; `samples/french-regional.json` shows the version rebuilt from example sentences.
+
+## My words: your own selection
+
+Tap the star next to a word (in **Read**, in **Discover** or after answering) to add it to **My words**, and again to remove it. Picked words are highlighted in the text. The selection is saved on the device, stays when a list is reloaded, and is included in *Settings → Progress → Export*.
 
 ## List format
 

@@ -32,11 +32,13 @@ let settings = Object.assign({}, DEFAULT_SETTINGS, store.get('settings', {}));
 settings.gh = Object.assign({}, DEFAULT_SETTINGS.gh, settings.gh || {});
 let lists = store.get('lists', {});
 let progress = store.get('progress', {});
+let mine = store.get('mine', []); // hand-picked words ("My words"), as entry keys, oldest first
 let ui = Object.assign({ selected: [], dir: 'ab', sense: '', groups: {}, diffOnly: false, readGloss: false }, store.get('ui', {}));
 
 const saveSettings = () => store.set('settings', settings);
 const saveLists = () => { if (!store.set('lists', lists)) toast('Could not save lists on this device (storage full or blocked).'); };
 const saveProgress = () => store.set('progress', progress);
+const saveMine = () => store.set('mine', mine);
 const saveUI = () => store.set('ui', ui);
 
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
@@ -127,6 +129,7 @@ const ICON = {
   flame: I('<path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.4-.5-2-1-3-1.1-2.1-.2-4 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.2.4-2.3 1-3.3.3 1.6 1.4 2.8 2.5 2.8z"/>'),
   shuffle: I('<path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/>'),
   book: I('<path d="M2 4h6a4 4 0 0 1 4 4v13a3 3 0 0 0-3-3H2z"/><path d="M22 4h-6a4 4 0 0 0-4 4v13a3 3 0 0 1 3-3h7z"/>'),
+  star: I('<path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3l-5.6 2.9 1.1-6.2L3 9.6l6.2-.9z"/>'),
   refresh: I('<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>'),
 };
 
@@ -327,6 +330,36 @@ function resolveSense(e, dir) {
   return e.list.senses.some((s) => s.id === want) ? want : e.list.senses[0].id;
 }
 
+/* ---------- my words ---------- */
+const isMine = (e) => mine.includes(e.pkey);
+/** Hand-picked words from all loaded lists, whether or not the list is selected. */
+function mineEntries() {
+  const byKey = new Map();
+  for (const l of Object.values(lists)) for (const it of l.items) { const e = entryOf(l, it); byKey.set(e.pkey, e); }
+  return mine.map((k) => byKey.get(k)).filter(Boolean);
+}
+const starLabel = (on) => (on ? 'Remove from My words' : 'Add to My words');
+function starBtn(e) {
+  const on = isMine(e);
+  return `<button class="icon-btn star" data-action="star" data-key="${esc(e.pkey)}" aria-pressed="${on}" aria-label="${starLabel(on)}">${ICON.star}</button>`;
+}
+function toggleMine(key) {
+  const on = !mine.includes(key);
+  mine = on ? [...mine, key] : mine.filter((k) => k !== key);
+  saveMine();
+  // update in place, so an open word panel and the scroll position stay as they are
+  document.querySelectorAll('.star[data-key]').forEach((b) => {
+    if (b.dataset.key !== key) return;
+    b.setAttribute('aria-pressed', on); b.setAttribute('aria-label', starLabel(on));
+  });
+  if (screen.name === 'read') {
+    document.querySelectorAll('.w[data-k]').forEach((el) => el.classList.toggle('mine', screen.links[+el.dataset.k].some(isMine)));
+    const c = $('#mine-count'); if (c) c.textContent = mineEntries().length;
+  }
+  if (screen.name === 'mine') document.querySelectorAll('[data-action="mine-study"]').forEach((b) => { b.disabled = !mineEntries().length; });
+  toast(on ? 'Added to My words' : 'Removed from My words');
+}
+
 /* ---------- progress ---------- */
 function pstate(e) { return progress[e.pkey] || (progress[e.pkey] = { s: {} }); }
 function getStat(e, k) { const p = progress[e.pkey]; return p && p.s[k]; }
@@ -458,7 +491,7 @@ function detailHTML(e, askedSense, opts = {}) {
       ${item.contextTranslation ? `<div class="ctx-tr" lang="${esc(list.to.lang)}">${esc(item.contextTranslation)}</div>` : ''}
       ${item.ref ? `<div class="ctx-ref">${esc(item.ref)}</div>` : ''}</div>` : '';
   return `<div class="detail">
-    <div class="d-head">${termHTML(list, item.term)}${settings.showTranslit && item.translit ? `<span class="translit">${esc(item.translit)}</span>` : ''}${item.pos ? `<span class="pos">${esc(item.pos)}</span>` : ''}${speakBtn(list, item.term, '')}</div>
+    <div class="d-head">${termHTML(list, item.term)}${settings.showTranslit && item.translit ? `<span class="translit">${esc(item.translit)}</span>` : ''}${item.pos ? `<span class="pos">${esc(item.pos)}</span>` : ''}${speakBtn(list, item.term, '')}${starBtn(e)}</div>
     ${form}${senses}
     ${rootHTML(e)}
     ${item.note ? `<div class="d-note">${esc(item.note)}</div>` : ''}
@@ -832,7 +865,7 @@ function overrideCorrect() {
 /* ================= rendering ================= */
 function render(opts = {}) {
   const app = $('#app');
-  const fn = { home: renderHome, session: renderSession, summary: renderSummary, discover: renderDiscover, read: renderRead, hard: renderHard, settings: renderSettings, remote: renderRemote }[screen.name];
+  const fn = { home: renderHome, session: renderSession, summary: renderSummary, discover: renderDiscover, read: renderRead, mine: renderMine, hard: renderHard, settings: renderSettings, remote: renderRemote }[screen.name];
   document.body.classList.remove('sheet-open');
   app.innerHTML = fn();
   if (!opts.keepScroll) window.scrollTo(0, 0);
@@ -904,6 +937,7 @@ function renderHome() {
   const showContext = sel.some((l) => l.items.some((it) => contextTarget(it.context)));
   const showSenses = senses.length > 1;
   const showRead = sel.some(readable);
+  const nMine = mineEntries().length;
 
   return `
   <header class="bar"><h1>Vocab</h1>
@@ -917,6 +951,9 @@ function renderHome() {
       ${ghReady ? `<button class="btn" data-action="go" data-to="remote">${ICON.cloud}From GitHub</button>` : `<button class="btn ghost" data-action="go" data-to="settings">Connect GitHub…</button>`}
     </div>
   </section>
+
+  ${all.length ? `<button class="card mine-row" data-action="mine-open">${ICON.star}<span class="grow"><span class="list-title">My words</span>
+    <span class="list-meta">${nMine ? `${nMine} word${nMine === 1 ? '' : 's'} you picked` : 'Tap the star on a word to add it here'}</span></span>${ICON.next}</button>` : ''}
 
   ${sel.length ? `<section class="section">
     <h2 class="section-title">Study</h2>
@@ -1100,7 +1137,7 @@ function renderRead() {
         const es = sg.items.map((it) => entryOf(list, it));
         const k = r.links.push(es) - 1;
         const g = gloss ? `<span class="wg" lang="${esc(list.to.lang)}" dir="auto">${esc(shortGloss(es[0]))}</span>` : '';
-        return `<span class="w linked${es.every(isMastered) ? ' known' : ''}" role="button" tabindex="0" data-action="read-word" data-k="${k}"><span class="wt">${esc(dispTerm(sg.s))}</span>${g}</span>`;
+        return `<span class="w linked${es.every(isMastered) ? ' known' : ''}${es.some(isMine) ? ' mine' : ''}" role="button" tabindex="0" data-action="read-word" data-k="${k}"><span class="wt">${esc(dispTerm(sg.s))}</span>${g}</span>`;
       }).join('');
       const entries = p.items.map((it) => entryOf(list, it));
       const pi = r.practice.push({ entries, label: p.ref || list.title }) - 1;
@@ -1112,7 +1149,8 @@ function renderRead() {
       </article>`;
     }
   }
-  return `<header class="bar"><button class="icon-btn" data-action="home" aria-label="Back">${ICON.back}</button><h2>Read</h2></header>
+  return `<header class="bar"><button class="icon-btn" data-action="home" aria-label="Back">${ICON.back}</button><h2>Read</h2>
+    <button class="btn mine-link" data-action="mine-open" aria-label="My words">${ICON.star}<span id="mine-count">${mineEntries().length}</span></button></header>
     <div class="seg" style="margin-bottom:8px">
       <button data-action="read-gloss" data-v="0" aria-pressed="${!gloss}">Tap for meaning</button>
       <button data-action="read-gloss" data-v="1" aria-pressed="${gloss}">Meanings under words</button></div>
@@ -1156,6 +1194,18 @@ function closeSheet() {
   document.querySelectorAll('.w.active').forEach((el) => el.classList.remove('active'));
   document.body.classList.remove('sheet-open');
   if (screen.name === 'read') screen.sheetK = null;
+}
+
+function renderMine() {
+  const es = mineEntries();
+  es.forEach((e) => ensureFont(e.list));
+  const away = mine.length - es.length;
+  const note = away ? `<p class="help">${away} more word${away > 1 ? 's are' : ' is'} in lists that are not loaded right now.</p>` : '';
+  return `<header class="bar"><button class="icon-btn" data-action="${screen.from === 'read' ? 'mine-back' : 'home'}" aria-label="Back">${ICON.back}</button><h2>My words</h2>
+    ${es.length ? '<button class="btn danger" data-action="mine-clear">Clear</button>' : ''}</header>
+  ${es.length ? `<div class="card">${es.map((e) => `<div class="missed-row mine-word">${termHTML(e.list, e.item.term)}<span class="m">${meaningHTML(e.list, primaryMeaning(e))}</span>${starBtn(e)}</div>`).join('')}</div>${note}
+  <div class="actionbar"><div class="inner"><button class="btn" data-action="mine-study" data-mode="discover">Cards</button><button class="btn" data-action="mine-study" data-mode="write">Write</button><button class="btn primary" data-action="mine-study" data-mode="train">Train</button></div></div>`
+    : `<div class="card empty"><p><strong>No words yet.</strong></p><p class="small">Tap the star next to a word, for example in Read, to add it here.</p></div>${note}`}`;
 }
 
 function renderHard() {
@@ -1335,6 +1385,19 @@ const actions = {
   'read-close'() { closeSheet(); },
   'read-gloss'(t) { ui.readGloss = t.dataset.v === '1'; saveUI(); render({ keepScroll: true }); },
   'read-practice'(t) { const pr = screen.practice[+t.dataset.i]; startSession('train', { entries: pr.entries, label: pr.label }); },
+  star(t) { toggleMine(t.dataset.key); },
+  'mine-open'() { screen = { name: 'mine', from: screen.name, y: window.scrollY }; render(); },
+  'mine-back'() { const y = screen.y; screen = { name: 'read' }; render({ keepScroll: true }); window.scrollTo(0, y); },
+  'mine-study'(t) {
+    const entries = mineEntries();
+    if (t.dataset.mode === 'discover') { screen = { name: 'discover', entries, idx: 0, revealed: false, view: 'cards' }; return render(); }
+    startSession(t.dataset.mode, { entries, label: 'My words' });
+  },
+  'mine-clear'() {
+    if (!confirm('Remove all words from My words? Your progress on them is kept.')) return;
+    const shown = new Set(mineEntries().map((e) => e.pkey));
+    mine = mine.filter((k) => !shown.has(k)); saveMine(); render();
+  },
   'remove-list'(t) {
     const id = t.dataset.id;
     if (!confirm(`Remove “${lists[id].title}” from this device? Your progress on it is kept.`)) return;
@@ -1360,7 +1423,7 @@ const actions = {
     render();
   },
   export() {
-    const blob = new Blob([JSON.stringify({ app: 'vocab', version: 1, exported: new Date().toISOString(), progress }, null, 1)], { type: 'application/json' });
+    const blob = new Blob([JSON.stringify({ app: 'vocab', version: 1, exported: new Date().toISOString(), progress, mine }, null, 1)], { type: 'application/json' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
     a.download = `vocab-progress-${new Date().toISOString().slice(0, 10)}.json`;
@@ -1396,6 +1459,7 @@ const changes = {
         for (const [sk, sv] of Object.entries(v.s || {})) if (!cur.s[sk] || cur.s[sk].last < sv.last) cur.s[sk] = sv;
         cur.seen = cur.seen || v.seen;
       }
+      if (Array.isArray(data.mine)) { mine = [...new Set([...mine, ...data.mine.map(String)])]; saveMine(); }
       saveProgress(); toast('Progress imported'); render();
     } catch (err) { toast(err.message, 5000); }
   },

@@ -364,3 +364,22 @@ a { color: var(--accent); }
 .sheet .detail { margin-top: 2px; }
 .sheet .detail + .detail { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 10px; }
 body.sheet-open #app { padding-bottom: 50vh; }
+
+/* my words */
+.star { color: var(--ink-3); }
+.star[aria-pressed="true"] { color: var(--warn); }
+.star[aria-pressed="true"] svg, .mine-link svg { fill: currentColor; }
+.d-head .star { margin-left: auto; align-self: center; }
+.mine-row {
+  display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px 14px; margin-top: 14px;
+  border: 1px solid var(--line); text-align: start;
+}
+.mine-row svg { width: 20px; height: 20px; flex: none; color: var(--ink-3); }
+.mine-row svg:first-child { color: var(--warn); fill: currentColor; }
+.mine-row .grow { flex: 1; min-width: 0; }
+.mine-row .list-title, .mine-row .list-meta { display: block; }
+.mine-link { gap: 6px; }
+.mine-link svg { width: 16px; height: 16px; color: var(--warn); }
+.mine-word { align-items: center; }
+.mine-word .star { margin-left: auto; flex: none; }
+.passage .w.linked.mine:not(.active) { background: var(--warn-soft); }
