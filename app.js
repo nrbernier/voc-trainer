@@ -389,6 +389,7 @@ function ensureFont(list) {
   fontsLoaded.add(f);
   const link = document.createElement('link');
   link.rel = 'stylesheet';
+  link.crossOrigin = 'anonymous'; // lets the service worker keep the font for offline use
   link.href = `https://fonts.googleapis.com/css2?family=${encodeURIComponent(f).replace(/%20/g, '+')}:wght@400;600&display=swap`;
   document.head.appendChild(link);
 }
@@ -869,6 +870,7 @@ function render(opts = {}) {
   document.body.classList.remove('sheet-open');
   app.innerHTML = fn();
   if (!opts.keepScroll) window.scrollTo(0, 0);
+  if (screen.name === 'settings') showAppInfo();
   afterRender();
 }
 
@@ -1196,6 +1198,69 @@ function closeSheet() {
   if (screen.name === 'read') screen.sheetK = null;
 }
 
+/* ---------- offline copy and updates (see sw.js) ---------- */
+let updateReady = false; // a newer version was saved while this one was running
+const versionText = (v) => (v ? new Date(v).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : '');
+
+/** Ask the service worker something; rejects if it fails or doesn't answer. */
+function askWorker(worker, what) {
+  return new Promise((resolve, reject) => {
+    const ch = new MessageChannel();
+    const timer = setTimeout(() => reject(new Error('timeout')), 30000);
+    ch.port1.onmessage = (ev) => { clearTimeout(timer); if (ev.data.ok) resolve(ev.data); else reject(new Error(ev.data.error)); };
+    worker.postMessage(what, [ch.port2]);
+  });
+}
+async function updateApp() {
+  const reg = 'serviceWorker' in navigator && await navigator.serviceWorker.getRegistration();
+  if (!reg || !reg.active) {
+    // no offline copy: refresh the browser's own cache instead
+    await Promise.all(['./', 'app.js', 'style.css'].map(async (f) => { const r = await fetch(f, { cache: 'reload' }); if (!r.ok) throw new Error('HTTP ' + r.status); }));
+    return { changed: false, version: 0 };
+  }
+  await reg.update();
+  const next = reg.installing;
+  if (next) {
+    await new Promise((resolve, reject) => {
+      const check = () => { if (next.state === 'activated') resolve(); else if (next.state === 'redundant') reject(new Error('install failed')); };
+      next.addEventListener('statechange', check); check();
+    });
+  }
+  const r = await askWorker(reg.active, 'refresh');
+  return { changed: r.changed || !!next, version: r.version };
+}
+async function showAppInfo() {
+  let text = 'Offline use is not available in this browser.';
+  if ('serviceWorker' in navigator) {
+    text = 'Not saved for offline use yet. Open the app once with a connection.';
+    try {
+      const reg = await navigator.serviceWorker.getRegistration();
+      const r = reg && reg.active && await askWorker(reg.active, 'info');
+      if (r && r.version != null) text = `Works offline.${r.version ? ` ${updateReady ? 'New version ready' : 'Version'}: ${versionText(r.version)}.` : ''} New versions are downloaded when you open the app with a connection, and used the next time it starts.`;
+    } catch (_) { /* keep the default text */ }
+  }
+  const el = $('#app-info');
+  if (el) el.textContent = text;
+}
+let lastCheck = 0;
+/** Quietly look for a new version, at most once an hour. */
+async function checkForUpdate() {
+  if (navigator.onLine === false || Date.now() - lastCheck < 3600e3) return;
+  lastCheck = Date.now();
+  try {
+    const r = await updateApp();
+    if (r.changed) { updateReady = true; toast('New version downloaded. It will be used the next time you open the app.', 5000); }
+  } catch (_) { lastCheck = 0; }
+}
+async function startOffline() {
+  if (!('serviceWorker' in navigator)) return;
+  const first = !navigator.serviceWorker.controller;
+  try { await navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }); } catch (_) { return; }
+  if (first) lastCheck = Date.now(); // the copy being saved now is the latest one
+  else setTimeout(checkForUpdate, 3000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) checkForUpdate(); });
+}
+
 function renderMine() {
   const es = mineEntries();
   es.forEach((e) => ensureFont(e.list));
@@ -1251,6 +1316,11 @@ function renderSettings() {
 
   <section class="section"><h2 class="section-title">Lists on this device</h2><div class="card">
     ${all.length ? all.map((l) => `<div class="remote-row"><div class="grow"><div class="list-title">${esc(l.title)}</div><div class="list-meta">${l.items.length} words · ${l.loadedFrom && l.loadedFrom.kind === 'github' ? 'GitHub' : 'file'} · ${new Date(l.loadedAt).toLocaleDateString()}</div></div><button class="btn danger" data-action="remove-list" data-id="${esc(l.id)}">Remove</button></div>`).join('') : '<div class="empty">None.</div>'}
+  </div></section>
+
+  <section class="section"><h2 class="section-title">App</h2><div class="card pad">
+    <p class="help" id="app-info">Checking…</p>
+    <div class="btn-row"><button class="btn" data-action="app-update">${ICON.refresh}Load latest version</button></div>
   </div></section>
 
   <section class="section"><h2 class="section-title">Progress</h2><div class="card pad">
@@ -1403,6 +1473,18 @@ const actions = {
     if (!confirm(`Remove “${lists[id].title}” from this device? Your progress on it is kept.`)) return;
     delete lists[id]; ui.selected = ui.selected.filter((x) => x !== id); saveLists(); saveUI(); render();
   },
+  async 'app-update'(t) {
+    t.disabled = true;
+    toast('Checking…', 20000);
+    try {
+      const r = await updateApp();
+      store.set('updated', { changed: r.changed || updateReady, version: r.version });
+      location.reload();
+    } catch (_) {
+      t.disabled = false;
+      toast(navigator.onLine === false ? 'You are offline. The saved version keeps working.' : 'Could not reach the app’s site. Nothing was changed.', 5000);
+    }
+  },
   'gh-forget'() { settings.gh.token = ''; saveSettings(); render(); toast('Token removed from this device.'); },
   'remote-refresh'() { loadRemoteIndex(); },
   async 'remote-load'(t) {
@@ -1530,3 +1612,11 @@ document.addEventListener('keydown', (ev) => {
 /* clean up selections pointing at removed lists */
 ui.selected = ui.selected.filter((id) => lists[id]);
 render();
+{
+  const u = store.get('updated', null);
+  if (u) {
+    store.set('updated', null);
+    toast(u.changed ? 'Updated to the latest version' : 'You have the latest version', 4000);
+  }
+}
+startOffline();

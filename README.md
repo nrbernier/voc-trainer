@@ -113,6 +113,14 @@ CSV/TSV also works, with a header row: `term, translit, pos, meaning:France, mea
 
 Progress, lists and settings live in the browser's local storage. Nothing is sent anywhere. Safari may clear storage for sites you haven't opened in a while, unless the page has been added to the home screen. Use *Settings → Progress → Export* for a backup, or to move progress to another device.
 
+## Offline use and updates
+
+After the first visit with a connection, the app opens and works without one, including from the home screen: `sw.js` keeps a copy of the app's files, and your lists and progress are on the device anyway. Fonts a list asks for are kept once they have been shown. Only *From GitHub* and updates need a connection.
+
+When the app opens with a connection, it checks for a new version in the background and uses it the next time it starts. *Settings → App → Load latest version* does this right away.
+
+If you add a file that the app needs, add it to `FILES` in `sw.js`.
+
 ## Hosting
 
 Push the repository to GitHub, then go to *Settings → Pages → Deploy from a branch*, choose `main` and `/ (root)`. The app is served at `https://<user>.github.io/<repo>/`. In Safari, use *Share → Add to Home Screen* for a full-screen app.
