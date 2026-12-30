@@ -15,6 +15,7 @@ Word lists are **not** part of this repository. You load them from a file on you
 | **Write** | Type the full answer. Diacritics, case, punctuation and leading articles are ignored, small typos count as "almost", and you can mark an answer as right yourself (synonyms). |
 | **In context** | Uses each word's example sentence: fill the gap, or give the meaning of the highlighted word. |
 | **Senses** | For words with more than one sense: say which sense a meaning belongs to, or pick the right meaning for a given sense (the other sense is always among the options). |
+| **Word families** | Words that share a root, side by side, from all loaded lists. Practice telling them apart, finding the word that belongs to a root, and what each root means. Appears when the selected lists have `root` data. |
 | **My words** | Words you picked yourself with the star, from any list, to train, write or flip through as cards. |
 | **Hard words** | Your most-missed words, ready to train or write again. |
 
@@ -92,6 +93,7 @@ Only `term` and `meaning` are required.
 - **`root`**, **`rootMeaning`**: the word's root and its basic meaning. Other loaded words in the same language with the same root *and* root meaning are listed under *Same root*. With `from.spellRoots: true`, roots are shown letter by letter.
 - **`origin`**: how the word is built or where it comes from, in one line.
 - **`parts`**: the pieces of `form` (or of `term` if there is no `form`), each with its meaning: `[["re", "again"], ["lire", "read"]]`.
+- **`confusables`**: other terms this word is easily mixed up with, in this or another list. They are shown under *Don't confuse* on both words and come first among the wrong answers.
 - **`context`**: an example sentence with the word in `[brackets]`. It is used by **In context** mode.
 - **`group`**: a section name. Lists with sections show filter chips.
 - **`from.lang`**: a BCP-47 language code. It is used for text-to-speech, and right-to-left scripts are handled automatically.

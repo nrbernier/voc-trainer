@@ -33,7 +33,7 @@ settings.gh = Object.assign({}, DEFAULT_SETTINGS.gh, settings.gh || {});
 let lists = store.get('lists', {});
 let progress = store.get('progress', {});
 let mine = store.get('mine', []); // hand-picked words ("My words"), as entry keys, oldest first
-let ui = Object.assign({ selected: [], dir: 'ab', sense: '', groups: {}, diffOnly: false, readGloss: false }, store.get('ui', {}));
+let ui = Object.assign({ selected: [], dir: 'ab', sense: '', groups: {}, diffOnly: false, readGloss: false, fams: [], famAll: false }, store.get('ui', {}));
 
 const saveSettings = () => store.set('settings', settings);
 const saveLists = () => { if (!store.set('lists', lists)) toast('Could not save lists on this device (storage full or blocked).'); };
@@ -129,6 +129,7 @@ const ICON = {
   flame: I('<path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.4-.5-2-1-3-1.1-2.1-.2-4 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.2.4-2.3 1-3.3.3 1.6 1.4 2.8 2.5 2.8z"/>'),
   shuffle: I('<path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/>'),
   book: I('<path d="M2 4h6a4 4 0 0 1 4 4v13a3 3 0 0 0-3-3H2z"/><path d="M22 4h-6a4 4 0 0 0-4 4v13a3 3 0 0 1 3-3h7z"/>'),
+  tree: I('<circle cx="12" cy="5" r="2.5"/><circle cx="5" cy="19" r="2.5"/><circle cx="12" cy="19" r="2.5"/><circle cx="19" cy="19" r="2.5"/><path d="M12 7.5v9M12 12H5v4.500M12 12h7v4.500"/>'),
   star: I('<path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3l-5.6 2.9 1.1-6.2L3 9.6l6.2-.9z"/>'),
   refresh: I('<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>'),
 };
@@ -252,6 +253,7 @@ function parseList(text, filename) {
       root: r.root ? String(r.root) : '',
       rootMeaning: r.rootMeaning ? String(r.rootMeaning) : '',
       origin: r.origin ? String(r.origin) : '',
+      confusables: Array.isArray(r.confusables) ? r.confusables.map(String) : [],
       parts: Array.isArray(r.parts) ? r.parts.filter((x) => Array.isArray(x) && x[0]).map((x) => [String(x[0]), String(x[1] ?? '')]) : [],
       context: r.context ? String(r.context) : '',
       contextTranslation: r.contextTranslation ? String(r.contextTranslation) : '',
@@ -352,7 +354,7 @@ function toggleMine(key) {
     if (b.dataset.key !== key) return;
     b.setAttribute('aria-pressed', on); b.setAttribute('aria-label', starLabel(on));
   });
-  if (screen.name === 'read') {
+  if (HAS_SHEET.includes(screen.name)) {
     document.querySelectorAll('.w[data-k]').forEach((el) => el.classList.toggle('mine', screen.links[+el.dataset.k].some(isMine)));
     const c = $('#mine-count'); if (c) c.textContent = mineEntries().length;
   }
@@ -425,34 +427,64 @@ function speak(text, lang) {
   } catch (_) { /* ignore */ }
 }
 
-/** Other words with the same root (same letters and same basic meaning), from all loaded lists. */
-function rootFamily(e) {
-  const { item, list } = e;
-  if (!item.root) return [];
-  const lang = (l) => l.from.lang.split('-')[0].toLowerCase();
-  const seen = new Set([norm(item.term)]);
-  const out = [];
-  for (const l of Object.values(lists)) {
-    if (lang(l) !== lang(list)) continue;
+/* ---------- word families: words that share a root ---------- */
+const baseLang = (l) => l.from.lang.split('-')[0].toLowerCase();
+const sameTerm = (a, b) => a.normalize('NFC').trim() === b.normalize('NFC').trim();
+/** Same letters and same basic meaning, within one language. */
+const famKey = (e) => (e.item.root ? [baseLang(e.list), e.item.root, e.item.rootMeaning].join('|') : '');
+/** All families in the loaded lists: key → entries, each word once (selected lists first). */
+function allFamilies() {
+  const map = new Map();
+  for (const l of [...new Set([...selectedLists(), ...Object.values(lists)])]) {
     for (const it of l.items) {
-      const k = norm(it.term);
-      if (it.root !== item.root || it.rootMeaning !== item.rootMeaning || seen.has(k)) continue;
-      seen.add(k);
-      out.push(entryOf(l, it));
+      if (!it.root) continue;
+      const e = entryOf(l, it); const k = famKey(e);
+      if (!map.has(k)) map.set(k, []);
+      if (!map.get(k).some((x) => sameTerm(x.item.term, it.term))) map.get(k).push(e);
+    }
+  }
+  return map;
+}
+/** Families with at least one word in the current selection, largest first. */
+function selectedFamilies(min = 2) {
+  const keys = new Set(pool({ diffOnly: false }).map(famKey));
+  return [...allFamilies()].filter(([k, es]) => keys.has(k) && es.length >= min).sort((a, b) => b[1].length - a[1].length);
+}
+/** Other words with the same root, from all loaded lists. */
+const rootFamily = (e) => (e.item.root ? allFamilies().get(famKey(e)) || [] : []).filter((x) => !sameTerm(x.item.term, e.item.term));
+
+/** Look-alikes named in "confusables", in either direction, from all loaded lists. */
+function confusablesOf(e) {
+  const out = [];
+  const mineC = e.item.confusables || [];
+  for (const l of Object.values(lists)) {
+    if (baseLang(l) !== baseLang(e.list)) continue;
+    for (const it of l.items) {
+      if (sameTerm(it.term, e.item.term) || out.some((x) => sameTerm(x.item.term, it.term))) continue;
+      if (mineC.some((t) => sameTerm(t, it.term)) || (it.confusables || []).some((t) => sameTerm(t, e.item.term))) out.push(entryOf(l, it));
     }
   }
   return out;
 }
 
+/** Could one meaning also pass for the other? Used to keep near-synonyms out of the choices. */
+const meaningsOverlap = (a, b) => textsOverlap(Object.values(a.item.meaning), Object.values(b.item.meaning));
+function textsOverlap(a, b) {
+  const alts = (texts) => texts.flatMap(alternatives).map(norm).filter(Boolean);
+  const bs = alts(b);
+  return alts(a).some((x) => bs.some((y) => x === y || (Math.min(x.length, y.length) >= 4 && (x.endsWith(y) || y.endsWith(x)))));
+}
+
+/** The root itself; consonant roots are shown letter by letter. */
+const rootLetters = ({ list, item }) => termHTML(list, list.from.spellRoots ? item.root.match(/\p{L}\p{M}*/gu).join('-') : item.root);
+
 /** Root, how the word is built, and the pieces of the form in the text. */
 function rootHTML(e) {
   const { list, item } = e;
-  if (!settings.showRoots || !(item.root || item.origin || (item.parts || []).length)) return '';
+  if (!settings.showRoots) return '';
   const rows = [];
   if (item.root) {
-    // consonant roots are shown letter by letter
-    const r = list.from.spellRoots ? item.root.match(/\p{L}\p{M}*/gu).join('-') : item.root;
-    rows.push(['Root', `${termHTML(list, r)}${item.rootMeaning ? ` <span class="r-m">${esc(item.rootMeaning)}</span>` : ''}`]);
+    rows.push(['Root', `${rootLetters(e)}${item.rootMeaning ? ` <span class="r-m">${esc(item.rootMeaning)}</span>` : ''}`]);
   }
   if (item.origin) {
     // isolate right-to-left words inside the sentence so that punctuation stays in place
@@ -468,6 +500,12 @@ function rootHTML(e) {
     rows.push(['Same root', `<div class="r-fam">${fam.slice(0, 6).map((f) =>
       `<span>${termHTML(f.list, f.item.term)} <span class="r-m">${esc(shortGloss(f))}</span></span>`).join('')}${fam.length > 6 ? `<span class="r-m">+${fam.length - 6}</span>` : ''}</div>`]);
   }
+  const conf = confusablesOf(e);
+  if (conf.length) {
+    rows.push(['Don’t confuse', `<div class="r-fam">${conf.map((f) =>
+      `<span>${termHTML(f.list, f.item.term)} <span class="r-m">${esc(shortGloss(f))}</span></span>`).join('')}</div>`]);
+  }
+  if (!rows.length) return '';
   return `<dl class="d-root">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>`;
 }
 
@@ -641,6 +679,7 @@ function distractors(e, textOf, correct, n = 3, extra = []) {
   for (const t of extra) { const k = squash(t); if (t && !used.has(k)) { used.add(k); out.push(t); } }
   const cands = shuffle(sameListEntries(e));
   cands.sort((a, b) => (b.item.pos === e.item.pos) - (a.item.pos === e.item.pos));
+  cands.unshift(...shuffle(confusablesOf(e).filter((c) => !meaningsOverlap(c, e))));
   for (const c of cands) {
     if (out.length >= n) break;
     const t = textOf(c);
@@ -651,6 +690,46 @@ function distractors(e, textOf, correct, n = 3, extra = []) {
   return out.slice(0, n);
 }
 
+/** Terms from other roots, preferring look-alikes and words that share letters with this root. */
+function otherRootTerms(e, n = 3) {
+  const letters = new Set(squash(e.item.root));
+  const shared = (c) => [...letters].filter((x) => squash(c.item.term).includes(x)).length;
+  const conf = confusablesOf(e).map((c) => c.pkey);
+  const cands = [...allFamilies().entries()]
+    .filter(([k]) => k.split('|')[0] === baseLang(e.list)).flatMap(([, es]) => es)
+    .filter((c) => squash(c.item.root) !== squash(e.item.root) && shared(c) < letters.size)
+    .map((c) => ({ c, w: (conf.includes(c.pkey) ? 10 : 0) + shared(c) + Math.random() * 1.5 }))
+    .sort((a, b) => b.w - a.w);
+  const out = [];
+  for (const { c } of cands) if (out.length < n && !out.some((t) => squash(t) === squash(c.item.term))) out.push(c.item.term);
+  return out;
+}
+/** Practice for word families: tell members apart, find the word for a root, or give the root's meaning. */
+function makeRootQuestion(e) {
+  const q = { e, state: 'asking', dir: 'ab' };
+  // words that differ only in their marks are good choices, unless marks are hidden
+  const looksSame = (t) => settings.hideMarks && squash(t) === squash(e.item.term);
+  const sibs = [];
+  for (const c of shuffle(rootFamily(e))) if (!meaningsOverlap(c, e) && !looksSame(c.item.term) && !sibs.some((x) => meaningsOverlap(x, c) || squash(x.item.term) === squash(c.item.term))) sibs.push(c);
+  const others = otherRootTerms(e).filter((t) => !looksSame(t));
+  const means = [];
+  for (const [k, es] of shuffle([...allFamilies()])) {
+    const m = es[0].item.rootMeaning;
+    if (k.split('|')[0] === baseLang(e.list) && m && means.length < 3 && ![e.item.rootMeaning, ...means].some((x) => textsOverlap([x], [m]))) means.push(m);
+  }
+  const types = [];
+  if (sibs.length) types.push('root-member', 'root-member');
+  if (others.length && rootFamily(e).length) types.push('root-word');
+  if (means.length && e.item.rootMeaning) types.push('root-meaning');
+  q.type = pick(types) || 'choice';
+  if (q.type === 'choice') return makeQuestion(e, 'choice', 'ab');
+  q.statKey = 'rt:' + q.type.slice(5);
+  const [right, wrong] = q.type === 'root-member' ? [e.item.term, sibs.slice(0, 3).map((c) => c.item.term)]
+    : q.type === 'root-word' ? [e.item.term, others] : [e.item.rootMeaning, means];
+  q.options = shuffle([{ text: right, ok: true }, ...wrong.map((text) => ({ text }))]);
+  q.optKind = q.type === 'root-meaning' ? 'meaning' : 'term';
+  return q;
+}
 function makeQuestion(e, type, dir) {
   const q = { e, type, dir, state: 'asking' };
   const { list, item } = e;
@@ -741,6 +820,7 @@ const MODES = {
   train: { title: 'Train', desc: 'Adaptive: missed words come back more often. Starts with choices, moves to typing.', icon: 'target' },
   context: { title: 'In context', desc: 'Find the word in its original sentence.', icon: 'quote' },
   senses: { title: 'Senses', desc: 'Tell the different senses of a word apart.', icon: 'layers' },
+  roots: { title: 'Word families', desc: 'Words from the same root, side by side. Learn to tell them apart.', icon: 'tree' },
   hard: { title: 'Hard words', desc: 'Your most-missed words.', icon: 'flame' },
 };
 
@@ -751,6 +831,7 @@ function entriesForMode(mode, entries) {
 }
 function modeAvailable(mode, entries) {
   if (mode === 'read') return selectedLists().some(readable);
+  if (mode === 'roots') return selectedFamilies().length > 0;
   const ok = entriesForMode(mode, entries);
   if (mode === 'senses') return ok.length > 0;
   if (mode === 'context') return ok.length > 1;
@@ -816,13 +897,14 @@ function nextQuestion() {
     if (s.mode === 'choice') q = makeQuestion(e, 'choice', randDir());
     else if (s.mode === 'write') q = makeQuestion(e, 'write', randDir());
     else if (s.mode === 'context') q = makeQuestion(e, Math.random() < 0.5 ? 'ctx-gap' : 'ctx-meaning', 'ab');
+    else if (s.mode === 'roots') q = makeRootQuestion(e);
     else if (s.mode === 'senses') q = makeQuestion(e, Math.random() < 0.5 ? 'sense-which' : 'sense-pick', 'ab');
   }
   s.recent = [q.e.pkey, ...s.recent].slice(0, 3);
   s.q = q;
   screen = { name: 'session' };
   render();
-  if (settings.autoSpeak && (q.dir === 'ab' || q.type.startsWith('sense'))) speak(q.e.item.term, q.e.list.from.lang);
+  if (settings.autoSpeak && (q.type.startsWith('root') ? q.type === 'root-meaning' : q.dir === 'ab' || q.type.startsWith('sense'))) speak(q.e.item.term, q.e.list.from.lang);
 }
 
 function finishQuestion(correct, how) {
@@ -866,7 +948,7 @@ function overrideCorrect() {
 /* ================= rendering ================= */
 function render(opts = {}) {
   const app = $('#app');
-  const fn = { home: renderHome, session: renderSession, summary: renderSummary, discover: renderDiscover, read: renderRead, mine: renderMine, hard: renderHard, settings: renderSettings, remote: renderRemote }[screen.name];
+  const fn = { home: renderHome, session: renderSession, summary: renderSummary, discover: renderDiscover, read: renderRead, roots: renderRoots, mine: renderMine, hard: renderHard, settings: renderSettings, remote: renderRemote }[screen.name];
   document.body.classList.remove('sheet-open');
   app.innerHTML = fn();
   if (!opts.keepScroll) window.scrollTo(0, 0);
@@ -966,7 +1048,7 @@ function renderHome() {
     ${senseHTML}
     <div class="modes">
       ${modeBtn('train', true)}
-      ${showRead ? modeBtn('read') : ''}${modeBtn('discover')}${modeBtn('choice')}${modeBtn('write')}
+      ${showRead ? modeBtn('read') : ''}${selectedFamilies().length ? modeBtn('roots') : ''}${modeBtn('discover')}${modeBtn('choice')}${modeBtn('write')}
       ${showContext ? modeBtn('context') : ''}${showSenses ? modeBtn('senses') : ''}
       ${modeBtn('hard')}
     </div>
@@ -982,6 +1064,9 @@ function promptLabel(q) {
     case 'ctx-gap': return 'Which word fills the gap?';
     case 'ctx-meaning': return esc('What does the marked word mean here?' + sl);
     case 'sense-which': return 'Which sense is this?';
+    case 'root-member': return 'Same root, different words';
+    case 'root-word': return 'Find the word';
+    case 'root-meaning': return 'Find the root';
     case 'sense-pick': return esc(`The ${senseLabel(l, q.sense)} sense`);
   }
   return '';
@@ -998,6 +1083,12 @@ function promptHTML(q) {
       return `${contextHTML(list, item.context, true)}${item.contextTranslation ? `<div class="question-line">${esc(item.contextTranslation)}</div>` : ''}`;
     case 'ctx-meaning':
       return `${contextHTML(list, item.context)}${item.ref ? `<div class="question-line small">${esc(item.ref)}</div>` : ''}`;
+    case 'root-member':
+      return `<div class="sub">${rootLetters(q.e)} ${esc(item.rootMeaning)}</div><div class="big meaning-text">${meaningHTML(list, primaryMeaning(q.e))}</div><div class="question-line">Which word of this family is it?</div>`;
+    case 'root-word':
+      return `<div class="big">${rootLetters(q.e)}</div><div class="question-line"><strong>${esc(item.rootMeaning)}</strong><br>Which word comes from this root?</div>`;
+    case 'root-meaning':
+      return `${speakBtn(list, item.term)}<div class="big">${termHTML(list, item.term)}</div>${tl}<div class="question-line">What is the basic meaning of its root?</div>`;
     case 'sense-which':
       return `${speakBtn(list, item.term)}<div class="big">${termHTML(list, item.term)}</div>${tl}<div class="question-line">means <strong>${meaningHTML(list, q.shown)}</strong></div>`;
     case 'sense-pick':
@@ -1161,6 +1252,34 @@ function renderRead() {
     <div id="sheet" class="sheet" hidden></div>`;
 }
 
+const HAS_SHEET = ['read', 'roots'];
+function renderRoots() {
+  const r = screen;
+  r.links = []; r.sheetK = null;
+  const fams = selectedFamilies(ui.famAll ? 1 : 2);
+  const nFam = selectedFamilies().length, nAll = selectedFamilies(1).length;
+  const chosen = fams.filter(([k]) => ui.fams.includes(k));
+  r.practice = (chosen.length ? chosen : fams).flatMap(([, es]) => es);
+  const rows = fams.map(([k, es]) => {
+    es.forEach((e) => ensureFont(e.list));
+    const words = es.map((e) => {
+      const i = r.links.push([e]) - 1;
+      return `<span class="fam-word w linked${isMastered(e) ? ' known' : ''}${isMine(e) ? ' mine' : ''}" role="button" tabindex="0" data-action="read-word" data-k="${i}">${termHTML(e.list, e.item.term, 'wt')}<span class="r-m" lang="${esc(e.list.to.lang)}">${esc(shortGloss(e))}</span></span>`;
+    }).join('');
+    return `<div class="card fam"><label class="fam-head"><input type="checkbox" data-change="fam" value="${esc(k)}" ${ui.fams.includes(k) ? 'checked' : ''}>
+      ${rootLetters(es[0])}<span class="grow">${esc(es[0].item.rootMeaning)}</span></label><div class="fam-words">${words}</div></div>`;
+  }).join('');
+  return `<header class="bar"><button class="icon-btn" data-action="home" aria-label="Back">${ICON.back}</button><h2>Word families</h2>
+    ${chosen.length ? '<button class="btn" data-action="fam-none">Clear</button>' : ''}</header>
+    <div class="seg" style="margin-bottom:8px">
+      <button data-action="fam-all" data-v="0" aria-pressed="${!ui.famAll}">Families (${nFam})</button>
+      <button data-action="fam-all" data-v="1" aria-pressed="${ui.famAll}">All roots (${nAll})</button></div>
+    <p class="help">Tick the families to practice, or practice them all. Tap a word for its details.</p>
+    ${rows}
+    <div class="actionbar"><div class="inner"><button class="btn primary" data-action="fam-go">${chosen.length ? `Practice ${chosen.length} chosen` : 'Practice all'}</button></div></div>
+    <div id="sheet" class="sheet" hidden></div>`;
+}
+
 function openSheet(k) {
   const r = screen;
   if (!r.links || k < 0 || k >= r.links.length) return;
@@ -1195,7 +1314,7 @@ function closeSheet() {
   if (sh) sh.hidden = true;
   document.querySelectorAll('.w.active').forEach((el) => el.classList.remove('active'));
   document.body.classList.remove('sheet-open');
-  if (screen.name === 'read') screen.sheetK = null;
+  if (HAS_SHEET.includes(screen.name)) screen.sheetK = null;
 }
 
 /* ---------- offline copy and updates (see sw.js) ---------- */
@@ -1415,6 +1534,7 @@ const actions = {
     }
     if (m === 'hard') { screen = { name: 'hard' }; return render(); }
     if (m === 'read') { screen = { name: 'read' }; return render(); }
+    if (m === 'roots') { screen = { name: 'roots' }; return render(); }
     startSession(m);
   },
   pick(t) {
@@ -1436,7 +1556,7 @@ const actions = {
   again() { startSession(session.mode, session.opts); },
   'retry-missed'() {
     const missed = [...new Map(session.results.filter((r) => !r.correct).map((r) => [r.e.pkey, r.e])).values()];
-    const mode = session.mode === 'context' || session.mode === 'senses' ? session.mode : 'write';
+    const mode = ['context', 'senses', 'roots'].includes(session.mode) ? session.mode : 'write';
     startSession(mode, { entries: missed, label: 'Review' });
   },
   'hard-train'() { startSession('train', { entries: screen.entries, label: 'Hard words' }); },
@@ -1455,6 +1575,9 @@ const actions = {
   'read-close'() { closeSheet(); },
   'read-gloss'(t) { ui.readGloss = t.dataset.v === '1'; saveUI(); render({ keepScroll: true }); },
   'read-practice'(t) { const pr = screen.practice[+t.dataset.i]; startSession('train', { entries: pr.entries, label: pr.label }); },
+  'fam-all'(t) { ui.famAll = t.dataset.v === '1'; saveUI(); render({ keepScroll: true }); },
+  'fam-none'() { ui.fams = []; saveUI(); render({ keepScroll: true }); },
+  'fam-go'() { startSession('roots', { entries: screen.practice }); },
   star(t) { toggleMine(t.dataset.key); },
   'mine-open'() { screen = { name: 'mine', from: screen.name, y: window.scrollY }; render(); },
   'mine-back'() { const y = screen.y; screen = { name: 'read' }; render({ keepScroll: true }); window.scrollTo(0, y); },
@@ -1516,6 +1639,7 @@ const actions = {
 };
 
 const changes = {
+  fam(t) { ui.fams = t.checked ? [...ui.fams, t.value] : ui.fams.filter((k) => k !== t.value); saveUI(); render({ keepScroll: true }); },
   'toggle-list'(t) { ui.selected = t.checked ? [...new Set([...ui.selected, t.value])] : ui.selected.filter((x) => x !== t.value); saveUI(); render(); },
   'diff-only'(t) { ui.diffOnly = t.checked; saveUI(); render(); },
   setting(t) { settings[t.dataset.key] = t.checked; saveSettings(); },
@@ -1589,7 +1713,7 @@ document.addEventListener('submit', (ev) => {
   }
 });
 document.addEventListener('keydown', (ev) => {
-  if (screen.name === 'read') {
+  if (HAS_SHEET.includes(screen.name)) {
     const rtl = screen.sheetK != null && RTL_LANG.test(screen.links[screen.sheetK][0].list.from.lang);
     if (ev.key === 'Escape') closeSheet();
     else if ((ev.key === 'Enter' || ev.key === ' ') && ev.target.matches('[role=button][data-action]')) { ev.preventDefault(); ev.target.click(); }

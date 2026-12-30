@@ -383,3 +383,18 @@ body.sheet-open #app { padding-bottom: 50vh; }
 .mine-word { align-items: center; }
 .mine-word .star { margin-left: auto; flex: none; }
 .passage .w.linked.mine:not(.active) { background: var(--warn-soft); }
+
+/* word families */
+.fam { margin-bottom: 10px; padding: 10px 14px 12px; }
+.fam-head { display: flex; align-items: center; gap: 10px; cursor: pointer; }
+.fam-head input { width: 20px; height: 20px; flex: none; accent-color: var(--accent); }
+.fam-head .term { font-size: 22px; }
+.fam-head .grow { color: var(--ink-2); font-size: 14px; }
+.fam-words { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.fam-word {
+  display: inline-flex; flex-direction: column; align-items: center; max-width: 11em; padding: 3px 10px 5px; text-align: center;
+  border: 1px solid var(--line); border-radius: 10px; cursor: pointer; font-size: 12px; line-height: 1.25;
+}
+.fam-word .term { font-size: 21px; line-height: 1.5; }
+.fam-word.mine { background: var(--warn-soft); }
+.fam-word.active { background: var(--mark); }
